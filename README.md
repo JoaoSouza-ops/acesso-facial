@@ -368,4 +368,4 @@ Colaboradores identificados nas branches do repositório:
 
 ## Licença
 
-Este projeto foi desenvolvido para fins acadêmicos.
+Este projeto está sob a licença [MIT](./LICENSE).
