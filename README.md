@@ -36,29 +36,44 @@ O **Sistema de Acesso Facial** é uma API REST construída com **FastAPI** que r
 
 ## Arquitetura
 
-```
-ESP32-CAM / Cliente HTTP
-        │  POST /api/v1/access/verify  (imagem)
-        ▼
-┌─────────────────────────────────────────────────────┐
-│                   FastAPI (app/main.py)              │
-│                                                     │
-│  ┌──────────────┐   ┌──────────────┐  ┌──────────┐ │
-│  │ vision_service│   │ rbac_service │  │ middleware│ │
-│  │  (face_service│   │  4 regras em │  │   auth   │ │
-│  │   + PIL/dlib) │   │  sequência   │  │ (API Key │ │
-│  └──────┬───────┘   └──────┬───────┘  │ + MAC)   │ │
-│         │                  │          └──────────┘ │
-└─────────┼──────────────────┼─────────────────────┘
-          │ vetor 128D        │ id_aluno, id_dispositivo
-          ▼                  ▼
-   ┌──────────────────────────────┐
-   │   PostgreSQL + pgvector      │
-   │  (busca L2 nos vetores)      │
-   └──────────────────────────────┘
-          │
-          ▼
-   WebSocket broadcast → Dashboard de Segurança
+```mermaid
+flowchart TD
+    CLIENT["ESP32-CAM / Cliente HTTP"]
+
+    subgraph Auth["Middleware de Autenticação"]
+        AUTH_ENROLL["POST /api/v1/access/enroll\nX-API-Key-Enroll"]
+        AUTH_VERIFY["POST /api/v1/access/verify\nX-API-Key-Device + X-Device-MAC"]
+    end
+
+    subgraph Vision["vision_service (dlib + OpenCV + Pillow)"]
+        CHECK["Valida brilho mínimo\ne rosto único"]
+        EMB["Extrai vetor facial 128D"]
+    end
+
+    subgraph DB["PostgreSQL + pgvector"]
+        DUP["Verifica duplicidade\nMatrícula / L2 < 0.45"]
+        SEARCH["Busca por similaridade L2\nLimite de aceite: L2 <= 0.60"]
+        STORE[("Alunos & Embeddings 128D")]
+    end
+
+    subgraph RBAC["rbac_service (Fail-Secure — 4 Regras)"]
+        R1["1. Status BLOQUEADO? → Nega"]
+        R2["2. Override bloqueio individual? → Nega"]
+        R3["3. Override liberação individual? → Libera"]
+        R4["4. Regra vínculo x bloco → Decide"]
+        R1 --> R2 --> R3 --> R4
+    end
+
+    WS["WebSocket Broadcast (/ws/feed)\nDashboard de Segurança em Tempo Real"]
+
+    CLIENT --> AUTH_ENROLL --> CHECK
+    CLIENT --> AUTH_VERIFY --> CHECK
+    CHECK --> EMB
+    EMB -->|Fluxo Enroll| DUP --> STORE
+    EMB -->|Fluxo Verify| SEARCH <--> STORE
+    SEARCH -->|Match válido| R1
+    SEARCH -->|"L2 > 0.60 (Desconhecido)"| WS
+    R4 --> WS
 ```
 
 ---
